@@ -11,6 +11,8 @@ public class DeformationHammer : MonoBehaviour
 
     private void OnCollisionEnter(Collision collision)
     {
+        Debug.Log("Hammer collision: " + collision.collider.name + " | Speed: " + collision.relativeVelocity.magnitude);
+
         DeformableMetal metal = collision.collider.GetComponentInParent<DeformableMetal>();
         if (metal == null || collision.contactCount == 0) return;
 
