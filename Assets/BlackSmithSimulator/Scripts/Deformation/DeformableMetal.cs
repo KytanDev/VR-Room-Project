@@ -224,9 +224,13 @@ public class DeformableMetal : MonoBehaviour
         runtimeMesh.RecalculateNormals();
         runtimeMesh.RecalculateBounds();
 
-        // The collider must be recooked after mesh vertices change.
-        meshCollider.sharedMesh = null;
-        meshCollider.sharedMesh = runtimeMesh;
+        // VR mode uses a BoxCollider physics proxy and disables this detailed
+        // non-convex MeshCollider. Don't recook a collider that isn't in use.
+        if (meshCollider != null && meshCollider.enabled)
+        {
+            meshCollider.sharedMesh = null;
+            meshCollider.sharedMesh = runtimeMesh;
+        }
     }
 
     private void OnDestroy()
