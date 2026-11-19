@@ -1,32 +1,30 @@
 using UnityEngine;
 
-// Attach this to the cylinder/hammer, needs a Rigidbody and Collider.
-// On impact, sends contact position and impact strength to the DeformableMetal
+// OPTIONAL: keep this disabled tonight if testing with the mouse sculpt controller.
+// Can be re-enabled later for physical impacts.
 [RequireComponent(typeof(Rigidbody))]
 public class DeformationHammer : MonoBehaviour
 {
     [Header("Impact Tuning")]
-    [Min(0f)] public float forceMultiplier = 0.2f;
+    [Min(0f)] public float forceMultiplier = 0.02f;
     [Min(0f)] public float minimumImpactSpeed = 0.5f;
 
     private void OnCollisionEnter(Collision collision)
     {
-        // Only deform objects with metal component
         DeformableMetal metal = collision.collider.GetComponentInParent<DeformableMetal>();
-        if (metal == null || collision.contactCount == 0) { return; }
+        if (metal == null || collision.contactCount == 0) return;
 
-        // Relative speed compares hammer movement to the surface it hit
-        // For a stationary billet this is the hammer's impact speed (approx)
         float speed = collision.relativeVelocity.magnitude;
-        if (speed < minimumImpactSpeed) {  return; }
+        if (speed < minimumImpactSpeed) return;
 
-        // Contact point comes from Unity's physics solver in World coordinates
-        Vector3 impactPoint = collision.GetContact(0).point;
-        
-        // Tunable gameplay strength, not actual impact force
-        float impactStrength = speed * forceMultiplier;
-        metal.Deform(impactPoint, impactStrength);
+        ContactPoint contact = collision.GetContact(0);
+        Vector3 normal = contact.normal;
+        // Orient the normal from billet toward hammer, regardless of contact ordering.
+        if (Vector3.Dot(normal, transform.position - contact.point) < 0f)
+            normal = -normal;
 
-        Debug.Log($"Hammer hit {metal.name} at {impactPoint}; " + $"relative speed={speed:F2}, strength={impactStrength:F2}");
+        // A small one-shot indent per collision. Tune after mouse sculpting works.
+        float amount = Mathf.Clamp(speed * forceMultiplier, 0.005f, 0.08f);
+        metal.Deform(contact.point, normal, amount);
     }
 }

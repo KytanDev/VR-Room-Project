@@ -1,189 +1,236 @@
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// A procedural metal billet that can be permanently dented by impacts.
-// This first prototype deforms only the TOP surface. It does not conserve volume.
-[RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
+// A lightweight, fixed-topology sculpting mesh. All six sides have editable vertices.
+// This deliberately DOES NOT preserve volume or create/cut new topology.
+[RequireComponent(typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider))]
 public class DeformableMetal : MonoBehaviour
 {
-    [Header("Billet Dimensions (local units)")]
-    [Min(0.01f)] public float length = 1.2f;      
-    [Min(0.01f)] public float width = 0.5f;       
-    [Min(0.01f)] public float thickness = 0.2f;   
+    public enum BrushMode { Push, Pull, Smooth }
 
-    [Header("Mesh Resolution")]
-    public int xSegments = 96;      // Number of cells along X.
-    public int zSegments = 48;      // Number of cells along Z.
+    [Header("Starting Size (local units)")]
+    [Min(0.05f)] public float length = 1.2f;    // X
+    [Min(0.05f)] public float thickness = 0.3f; // Y
+    [Min(0.05f)] public float width = 0.5f;     // Z
 
-    [Header("Deformation")]
-    [Min(0.001f)] public float impactRadius = 0.15f; // Radius of affected area in XZ plane.
-    [Min(0f)] public float deformationStrength = 0.04f;
-    [Min(0.001f)] public float minimumThickness = 0.025f;
+    [Header("Surface Resolution (start low)")]
+    [Range(4, 64)] public int xSegments = 32;
+    [Range(4, 64)] public int ySegments = 10;
+    [Range(4, 64)] public int zSegments = 16;
 
-    private Mesh mesh;                             
-    private MeshCollider metalCollider;            
-    private Vector3[] vertices;                    
-    private int topVertexCount;                    // First N vertices belong to the top surface.
+    [Header("Optional hammer defaults")]
+    [Min(0.01f)] public float impactRadius = 0.13f;
 
-    private void Start()
+    private Mesh runtimeMesh;
+    private MeshCollider meshCollider;
+    private Vector3[] vertices;
+    private Vector3[] originalVertices;
+    private int[][] neighbours;
+
+    private readonly List<Vector3> generatedPositions = new List<Vector3>();
+    private readonly List<int> generatedTriangles = new List<int>();
+    private readonly Dictionary<Vector3Int, int> vertexIndex = new Dictionary<Vector3Int, int>();
+
+    private void Awake()
     {
         GenerateMesh();
     }
 
     private void GenerateMesh()
     {
-        mesh = new Mesh { name = "Deformable Billet" };
-        mesh.MarkDynamic(); // Hint to Unity that the vertices will change frequently.
+        generatedPositions.Clear();
+        generatedTriangles.Clear();
+        vertexIndex.Clear();
 
-        List<Vector3> positions = new List<Vector3>();
-        List<int> triangles = new List<int>();
+        // The order of the U/V axes sets outward-facing triangle winding.
+        // Top (+Y): U=Z, V=X
+        AddFace(zSegments, xSegments, (u, v) => new Vector3Int(v, ySegments, u));
+        // Bottom (-Y): U=X, V=Z
+        AddFace(xSegments, zSegments, (u, v) => new Vector3Int(u, 0, v));
+        // Right (+X): U=Y, V=Z
+        AddFace(ySegments, zSegments, (u, v) => new Vector3Int(xSegments, u, v));
+        // Left (-X): U=Z, V=Y
+        AddFace(zSegments, ySegments, (u, v) => new Vector3Int(0, v, u));
+        // Front (+Z): U=X, V=Y
+        AddFace(xSegments, ySegments, (u, v) => new Vector3Int(u, v, zSegments));
+        // Back (-Z): U=Y, V=X
+        AddFace(ySegments, xSegments, (u, v) => new Vector3Int(v, u, 0));
 
-        // Each X-column contains (zSegments + 1) vertices, including both endpoints.
-        int row = zSegments + 1;
-        topVertexCount = (xSegments + 1) * row;
+        vertices = generatedPositions.ToArray();
+        originalVertices = (Vector3[])vertices.Clone();
+        BuildNeighbours();
 
-        // Create TWO matching vertex grids: top first, then bottom.
-        // Using the same X/Z coordinates lets us join their borders with side faces.
-        for (int layer = 0; layer < 2; layer++)
+        runtimeMesh = new Mesh { name = "Six-Sided Sculptable Billet" };
+        runtimeMesh.MarkDynamic();
+        runtimeMesh.vertices = vertices;
+        runtimeMesh.triangles = generatedTriangles.ToArray();
+        runtimeMesh.RecalculateNormals();
+        runtimeMesh.RecalculateBounds();
+
+        GetComponent<MeshFilter>().sharedMesh = runtimeMesh;
+        meshCollider = GetComponent<MeshCollider>();
+        meshCollider.convex = false; // Static, detailed mesh for accurate ray hits.
+        meshCollider.sharedMesh = runtimeMesh;
+    }
+
+    // Every grid location maps to ONE vertex shared by all adjoining faces.
+    // This is what prevents the six faces from splitting at the edges.
+    private int GetVertex(int x, int y, int z)
+    {
+        var key = new Vector3Int(x, y, z);
+        if (vertexIndex.TryGetValue(key, out int existing))
+            return existing;
+
+        Vector3 position = new Vector3(
+            ((float)x / xSegments - 0.5f) * length,
+            ((float)y / ySegments - 0.5f) * thickness,
+            ((float)z / zSegments - 0.5f) * width);
+
+        int index = generatedPositions.Count;
+        generatedPositions.Add(position);
+        vertexIndex.Add(key, index);
+        return index;
+    }
+
+    private void AddFace(int uSegments, int vSegments, Func<int, int, Vector3Int> gridPosition)
+    {
+        int stride = uSegments + 1;
+        int[] faceIndices = new int[(uSegments + 1) * (vSegments + 1)];
+
+        for (int v = 0; v <= vSegments; v++)
         {
-            float y = layer == 0 ? thickness * 0.5f : -thickness * 0.5f;
-            for (int x = 0; x <= xSegments; x++)
+            for (int u = 0; u <= uSegments; u++)
             {
-                for (int z = 0; z <= zSegments; z++)
-                {
-                    // Normalize grid coordinates into 0..1, shift to -0.5..0.5,
-                    // then scale to the requested physical dimensions.
-                    float px = ((float)x / xSegments - 0.5f) * length;
-                    float pz = ((float)z / zSegments - 0.5f) * width;
-                    positions.Add(new Vector3(px, y, pz));
-                }
+                Vector3Int p = gridPosition(u, v);
+                faceIndices[u + v * stride] = GetVertex(p.x, p.y, p.z);
             }
         }
 
-        // Turn each rectangular grid cell into two triangles.
-        // Triangle winding determines which direction the face points.
-        for (int x = 0; x < xSegments; x++)
+        for (int v = 0; v < vSegments; v++)
         {
-            for (int z = 0; z < zSegments; z++)
+            for (int u = 0; u < uSegments; u++)
             {
-                int a = x * row + z;
-                int b = (x + 1) * row + z;
-                int c = a + 1;
-                int d = b + 1;
+                int a = faceIndices[u + v * stride];
+                int b = faceIndices[u + 1 + v * stride];
+                int c = faceIndices[u + (v + 1) * stride];
+                int d = faceIndices[u + 1 + (v + 1) * stride];
 
-                AddQuad(triangles, a, c, b, d); // Top faces point upward.
-
-                int bottom = topVertexCount;
-                AddQuad(triangles, bottom + a, bottom + b,
-                    bottom + c, bottom + d); // Bottom faces point downward.
+                generatedTriangles.Add(a); generatedTriangles.Add(b); generatedTriangles.Add(c);
+                generatedTriangles.Add(b); generatedTriangles.Add(d); generatedTriangles.Add(c);
             }
         }
-
-        // Join the two grids around the perimeter to make a closed billet.
-        // X-boundary strips (near and far Z edges).
-        for (int x = 0; x < xSegments; x++)
-        {
-            int a = x * row;
-            int b = (x + 1) * row;
-            AddQuad(triangles, a, b, a + topVertexCount, b + topVertexCount);
-
-            a += zSegments;
-            b += zSegments;
-            AddQuad(triangles, b, a, b + topVertexCount, a + topVertexCount);
-        }
-
-        // Z-boundary strips (left and right X edges).
-        for (int z = 0; z < zSegments; z++)
-        {
-            int a = z;
-            int b = z + 1;
-            AddQuad(triangles, b, a, b + topVertexCount, a + topVertexCount);
-
-            a = xSegments * row + z;
-            b = a + 1;
-            AddQuad(triangles, a, b, a + topVertexCount, b + topVertexCount);
-        }
-
-        vertices = positions.ToArray();
-        mesh.vertices = vertices;
-        mesh.triangles = triangles.ToArray();
-        mesh.RecalculateNormals(); // Lighting reacts to the surface shape.
-        mesh.RecalculateBounds();  // Rendering bounds cover the geometry.
-
-        GetComponent<MeshFilter>().sharedMesh = mesh;
-        metalCollider = GetComponent<MeshCollider>();
-        if (metalCollider == null)
-            metalCollider = gameObject.AddComponent<MeshCollider>();
-
-        // The billet stays static (no Rigidbody), so a non-convex mesh collider is fine.
-        metalCollider.convex = false;
-        metalCollider.sharedMesh = mesh;
     }
 
-    // A quad is rendered as TWO triangles, each represented by three vertex indices.
-    private static void AddQuad(List<int> triangles, int a, int b, int c, int d)
+    // Precompute directly connected vertices, so Smooth is cheap at runtime.
+    private void BuildNeighbours()
     {
-        triangles.Add(a); triangles.Add(b); triangles.Add(c);
-        triangles.Add(b); triangles.Add(d); triangles.Add(c);
+        var sets = new HashSet<int>[vertices.Length];
+        for (int i = 0; i < sets.Length; i++) sets[i] = new HashSet<int>();
+
+        for (int t = 0; t < generatedTriangles.Count; t += 3)
+        {
+            int a = generatedTriangles[t];
+            int b = generatedTriangles[t + 1];
+            int c = generatedTriangles[t + 2];
+            sets[a].Add(b); sets[a].Add(c);
+            sets[b].Add(a); sets[b].Add(c);
+            sets[c].Add(a); sets[c].Add(b);
+        }
+
+        neighbours = new int[sets.Length][];
+        for (int i = 0; i < sets.Length; i++)
+        {
+            neighbours[i] = new int[sets[i].Count];
+            sets[i].CopyTo(neighbours[i]);
+        }
     }
 
-    // Called by the hammer. worldPoint is the collision position in world space;
-    public void Deform(Vector3 worldPoint, float force)
+    // 'amount' is local-units of movement for Push/Pull, or 0..1 blend for Smooth.
+    // Pass Time.deltaTime * speed from continuous mouse tools.
+    public void ApplyBrush(Vector3 worldPoint, Vector3 worldNormal,
+                           float radius, float amount, BrushMode mode)
     {
-        if (mesh == null || force <= 0f) return;
+        if (runtimeMesh == null || radius <= 0f || amount <= 0f) return;
 
-        // Vertex positions are stored relative to this object, so convert the hit
-        // from WORLD coordinates into the billet's LOCAL coordinate system.
-        Vector3 localPoint = transform.InverseTransformPoint(worldPoint);
-        float bottomY = -thickness * 0.5f;
-        float lowestAllowedY = bottomY + Mathf.Min(minimumThickness, thickness);
+        Vector3 point = transform.InverseTransformPoint(worldPoint);
+        Vector3 normal = transform.InverseTransformDirection(worldNormal).normalized;
+        if (normal.sqrMagnitude < 0.5f) return;
+
+        Vector3[] snapshot = mode == BrushMode.Smooth ? (Vector3[])vertices.Clone() : vertices;
+        Vector3[] surfaceNormals = runtimeMesh.normals;
         bool changed = false;
 
-        // Only change the top grid. Bottom vertices stay fixed against the anvil.
-        for (int i = 0; i < topVertexCount; i++)
+        for (int i = 0; i < vertices.Length; i++)
         {
-            Vector3 vertex = vertices[i];
+            float distance = Vector3.Distance(snapshot[i], point);
+            if (distance >= radius) continue;
 
-            // IMPORTANT: the billet's top lies in the XZ plane. Using XY here
-            // makes all Z positions at a given X deform together: a long ridge! (Ask how I know)
-            float distance = Vector2.Distance(
-                new Vector2(vertex.x, vertex.z),
-                new Vector2(localPoint.x, localPoint.z));
+            // Do not deform the hidden opposite side of a thin workpiece.
+            // Edge vertices are shared, so their normals can face diagonally.
+            if (Vector3.Dot(surfaceNormals[i], normal) < 0.05f) continue;
 
-            if (distance >= impactRadius) continue;
+            float t = 1f - distance / radius;
+            float influence = t * t * (3f - 2f * t); // Smooth falloff.
 
-            // Smooth radial falloff: 1 at the impact center, 0 at the radius edge.
-            // Squaring makes the edge softer and concentrates deformation centrally.
-            float falloff = 1f - distance / impactRadius;
-            falloff *= falloff;
+            if (mode == BrushMode.Smooth)
+            {
+                int[] connected = neighbours[i];
+                if (connected.Length == 0) continue;
 
-            float displacement = deformationStrength * force * falloff;
+                Vector3 average = Vector3.zero;
+                for (int n = 0; n < connected.Length; n++)
+                    average += snapshot[connected[n]];
+                average /= connected.Length;
 
-            // Move DOWN, but do not let the top pass through the bottom surface.
-            float newY = Mathf.Max(lowestAllowedY, vertex.y - displacement);
-            if (Mathf.Approximately(newY, vertex.y)) continue;
+                vertices[i] = Vector3.Lerp(snapshot[i], average,
+                    Mathf.Clamp01(amount * influence));
+            }
+            else
+            {
+                float sign = mode == BrushMode.Push ? -1f : 1f;
+                vertices[i] += normal * (sign * amount * influence);
+            }
 
-            vertex.y = newY;
-            vertices[i] = vertex;
             changed = true;
         }
 
-        if (!changed) return;
+        if (changed) UpdateMesh();
+    }
 
-        // Upload edited vertices to the render mesh and update lighting/bounds.
-        mesh.vertices = vertices;
-        mesh.RecalculateNormals();
-        mesh.RecalculateBounds();
+    // Compatible with the original hammer's two-argument method.
+    // The three-argument version is preferable because it supplies the actual surface normal.
+    public void Deform(Vector3 worldPoint, float force)
+    {
+        Vector3 approximateNormal = (worldPoint - transform.position).normalized;
+        ApplyBrush(worldPoint, approximateNormal, impactRadius, force, BrushMode.Push);
+    }
 
-        // Refresh collision geometry so the next hit contacts the new surface.
-        // This is not performance friendly, gonna need to find a different way to do this less frequently to optimize for VR
-        metalCollider.sharedMesh = null;
-        metalCollider.sharedMesh = mesh;
+    public void Deform(Vector3 worldPoint, Vector3 worldNormal, float force)
+    {
+        ApplyBrush(worldPoint, worldNormal, impactRadius, force, BrushMode.Push);
+    }
+
+    public void ResetShape()
+    {
+        if (originalVertices == null) return;
+        vertices = (Vector3[])originalVertices.Clone();
+        UpdateMesh();
+    }
+
+    private void UpdateMesh()
+    {
+        runtimeMesh.vertices = vertices;
+        runtimeMesh.RecalculateNormals();
+        runtimeMesh.RecalculateBounds();
+
+        // The collider must be recooked after mesh vertices change.
+        meshCollider.sharedMesh = null;
+        meshCollider.sharedMesh = runtimeMesh;
     }
 
     private void OnDestroy()
     {
-        // We own this runtime mesh, so clean it up when the object is destroyed.
-        if (mesh != null) Destroy(mesh);
+        if (runtimeMesh != null) Destroy(runtimeMesh);
     }
 }
