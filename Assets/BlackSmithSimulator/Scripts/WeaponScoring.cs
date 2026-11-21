@@ -16,13 +16,11 @@ public class WeaponScoring : MonoBehaviour
     public TMP_Text feedbackText;
 
     private MetalWorkpiece workpiece;
-    private WeaponAssembly assembly;
     private bool hasScored;
 
     private void Awake()
     {
         workpiece = GetComponent<MetalWorkpiece>();
-        assembly = GetComponent<WeaponAssembly>();
 
         if (resultsPanel != null)
             resultsPanel.SetActive(false);
@@ -39,10 +37,7 @@ public class WeaponScoring : MonoBehaviour
             Mathf.Clamp01(workpiece.quality / 100f)
             * forgingWeight;
 
-        float assemblyScore =
-            assembly != null && assembly.isAssembled
-                ? assemblyPoints
-                : 0f;
+        float assemblyScore = assemblyPoints;
 
         int finalScore = Mathf.RoundToInt(
             Mathf.Clamp(forgingScore + assemblyScore, 0f, 100f));
