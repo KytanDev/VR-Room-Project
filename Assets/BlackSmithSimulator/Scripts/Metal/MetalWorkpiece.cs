@@ -30,9 +30,8 @@ public class MetalWorkpiece : MonoBehaviour
 
     public bool IsHot => temperature >= minimumForgingTemperature;
     public bool IsFinished => stages != null &&
-                              stages.Length > 0 &&
-                              currentStage == stages.Length - 1 &&
-                              currentHits >= hitsPerStage;
+                          stages.Length > 0 &&
+                          currentStage >= stages.Length - 1;
 
     private void Awake()
     {

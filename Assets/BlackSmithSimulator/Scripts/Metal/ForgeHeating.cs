@@ -9,6 +9,10 @@ public class ForgeHeating : MonoBehaviour
     [Header("Forge Settings")]
     public float heatingRate = 180f;
 
+    [Header("Bellows")]
+    public float bellowsMultiplier = 3f;
+    public bool bellowsActive;
+
     private readonly HashSet<MetalWorkpiece> workpieces =
         new HashSet<MetalWorkpiece>();
 
@@ -45,8 +49,16 @@ public class ForgeHeating : MonoBehaviour
         foreach (MetalWorkpiece metal in workpieces)
         {
             if (metal != null)
-                metal.ApplyHeat(heatingRate);
+            {
+                float rate = heatingRate * (bellowsActive ? bellowsMultiplier : 1f);
+                metal.ApplyHeat(rate);
+            }
         }
+    }
+
+    public void SetBellowsActive(bool active)
+    {
+        bellowsActive = active;
     }
 
     private void OnDisable()
