@@ -1,50 +1,127 @@
 
 using UnityEngine;
 
-[RequireComponent(typeof(DeformableMetal))]
-[RequireComponent(typeof(MeshRenderer))]
 public class MetalWorkpiece : MonoBehaviour
 {
+    [Header("Forging Stages")]
+    public GameObject[] stages;
+    public int hitsPerStage = 5;
+    public int currentStage = 0;
+    public int currentHits = 0;
+
     [Header("Temperature")]
     public float temperature = 20f;
     public float ambientTemperature = 20f;
     public float maxTemperature = 1200f;
-    public float coolingRate = 0.025f;
+    public float coolingRate = 25f;
+    public float minimumForgingTemperature = 650f;
 
-    [Header("Metal Properties")]
-    [Range(0f, 1f)] public float hardness = 0.2f;
-    [Range(0f, 1f)] public float sharpness = 0f;
-    [Range(0f, 1f)] public float quality = 1f;
+    [Header("Quality")]
+    [Range(0, 100)] public float quality = 100f;
+    public float coldHitPenalty = 5f;
 
-    [Header("Visuals")]
-    public Color coldColor = new Color(0.35f, 0.35f, 0.38f);
-    public Color redColor = new Color(0.8f, 0.08f, 0.02f);
-    public Color orangeColor = new Color(1f, 0.35f, 0.02f);
-    public Color yellowColor = new Color(1f, 0.85f, 0.3f);
+    [Header("Colours")]
+    public Color coldColor = Color.gray;
+    public Color hotColor = new Color(1f, 0.35f, 0f);
 
-    private Material materialInstance;
     private int heatSources;
+    private Renderer[][] stageRenderers;
+    private MaterialPropertyBlock propertyBlock;
 
-    public bool IsHot => temperature >= 650f;
+    public bool IsHot => temperature >= minimumForgingTemperature;
+    public bool IsFinished => stages != null &&
+                              stages.Length > 0 &&
+                              currentStage == stages.Length - 1 &&
+                              currentHits >= hitsPerStage;
 
     private void Awake()
     {
-        materialInstance = GetComponent<MeshRenderer>().material;
+        propertyBlock = new MaterialPropertyBlock();
+        stageRenderers = new Renderer[stages.Length][];
+
+        for (int i = 0; i < stages.Length; i++)
+        {
+            stageRenderers[i] = stages[i] != null
+                ? stages[i].GetComponentsInChildren<Renderer>(true)
+                : new Renderer[0];
+        }
+
+        UpdateStage();
     }
 
     private void Update()
     {
-        // Cool naturally unless inside a heat source.
         if (heatSources == 0)
         {
-            temperature = Mathf.Lerp(
+            temperature = Mathf.MoveTowards(
                 temperature,
                 ambientTemperature,
-                1f - Mathf.Exp(-coolingRate * Time.deltaTime)
-            );
+                coolingRate * Time.deltaTime);
         }
 
         UpdateAppearance();
+    }
+
+    public void RegisterHit()
+    {
+        if (IsFinished) return;
+
+        if (!IsHot)
+        {
+            quality = Mathf.Max(0f, quality - coldHitPenalty);
+            Debug.Log("Metal too cold! Reheat it.");
+            return;
+        }
+
+        currentHits++;
+
+        Debug.Log("Forging: " + currentHits + "/" + hitsPerStage);
+
+        if (currentHits >= hitsPerStage)
+        {
+            if (currentStage < stages.Length - 1)
+            {
+                currentStage++;
+                currentHits = 0;
+                UpdateStage();
+            }
+            else
+            {
+                Debug.Log("Forging complete! Quality: " + quality);
+            }
+        }
+    }
+
+    private void UpdateStage()
+    {
+        for (int i = 0; i < stages.Length; i++)
+        {
+            if (stages[i] != null)
+                stages[i].SetActive(i == currentStage);
+        }
+
+        UpdateAppearance();
+    }
+
+    private void UpdateAppearance()
+    {
+        float heat = Mathf.InverseLerp(
+            400f, maxTemperature, temperature);
+
+        Color colour = Color.Lerp(coldColor, hotColor, heat);
+
+        foreach (Renderer[] renderers in stageRenderers)
+        {
+            foreach (Renderer rend in renderers)
+            {
+                if (rend == null) continue;
+
+                rend.GetPropertyBlock(propertyBlock);
+                propertyBlock.SetColor("_BaseColor", colour);
+                propertyBlock.SetColor("_Color", colour);
+                rend.SetPropertyBlock(propertyBlock);
+            }
+        }
     }
 
     public void BeginHeating()
@@ -62,8 +139,7 @@ public class MetalWorkpiece : MonoBehaviour
         temperature = Mathf.MoveTowards(
             temperature,
             maxTemperature,
-            degreesPerSecond * Time.deltaTime
-        );
+            degreesPerSecond * Time.deltaTime);
     }
 
     public void CoolRapidly(float degreesPerSecond)
@@ -71,56 +147,6 @@ public class MetalWorkpiece : MonoBehaviour
         temperature = Mathf.MoveTowards(
             temperature,
             ambientTemperature,
-            degreesPerSecond * Time.deltaTime
-        );
-    }
-
-    private void UpdateAppearance()
-    {
-        Color targetColor;
-
-        if (temperature < 500f)
-        {
-            targetColor = coldColor;
-        }
-        else if (temperature < 750f)
-        {
-            targetColor = Color.Lerp(
-                coldColor, redColor,
-                Mathf.InverseLerp(500f, 750f, temperature));
-        }
-        else if (temperature < 950f)
-        {
-            targetColor = Color.Lerp(
-                redColor, orangeColor,
-                Mathf.InverseLerp(750f, 950f, temperature));
-        }
-        else
-        {
-            targetColor = Color.Lerp(
-                orangeColor, yellowColor,
-                Mathf.InverseLerp(950f, 1200f, temperature));
-        }
-
-        if (materialInstance.HasProperty("_BaseColor"))
-            materialInstance.SetColor("_BaseColor", targetColor);
-
-        if (materialInstance.HasProperty("_Color"))
-            materialInstance.SetColor("_Color", targetColor);
-
-        // URP Lit and many Standard shaders support emission.
-        if (materialInstance.HasProperty("_EmissionColor"))
-        {
-            float glow = Mathf.InverseLerp(500f, 1100f, temperature);
-            materialInstance.EnableKeyword("_EMISSION");
-            materialInstance.SetColor(
-                "_EmissionColor", targetColor * glow * 2f);
-        }
-    }
-
-    private void OnDestroy()
-    {
-        if (materialInstance != null)
-            Destroy(materialInstance);
+            degreesPerSecond * Time.deltaTime);
     }
 }
