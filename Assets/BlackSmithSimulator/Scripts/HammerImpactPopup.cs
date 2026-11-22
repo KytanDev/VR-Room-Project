@@ -5,7 +5,7 @@ using UnityEngine;
 public class HammerImpactPopup : MonoBehaviour
 {
     [Header("Animation")]
-    [SerializeField] private float lifetime = 1.5f;
+    [SerializeField] private float lifetime = 3.5f;
     [SerializeField] private float riseSpeed = 0.22f;
 
     private TextMeshPro label;
@@ -72,10 +72,10 @@ public class HammerImpactPopup : MonoBehaviour
         popup.transform.position = contactPosition + Vector3.up * 0.32f +
                                   Vector3.right * Random.Range(-0.08f, 0.08f);
         popup.transform.localScale = Vector3.one * 0.055f;
-
+        popup.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
         TextMeshPro text = popup.AddComponent<TextMeshPro>();
         text.text = message + (tooCold ? "" : $"\n+{points} FORGING POINTS");
-        text.fontSize = 1.5f;
+        text.fontSize = 10.5f;
         text.fontStyle = FontStyles.Bold;
         text.alignment = TextAlignmentOptions.Center;
         text.enableWordWrapping = true;
@@ -98,8 +98,11 @@ public class HammerImpactPopup : MonoBehaviour
 
         if (viewer == null) viewer = Camera.main;
         if (viewer != null)
-            transform.rotation = Quaternion.LookRotation(
-                viewer.transform.position - transform.position, Vector3.up);
+        {
+            Vector3 direction = transform.position - viewer.transform.position;
+
+            transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
+        }
 
         if (label != null)
         {
