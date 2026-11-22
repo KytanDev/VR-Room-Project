@@ -1,7 +1,5 @@
-
 using System;
 using UnityEngine;
-using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 
 public enum ForgingState
@@ -21,36 +19,14 @@ public class BlacksmithStateMachine : MonoBehaviour
     public XRSocketInteractor handleSocket;
 
     [Header("Current State")]
-    public ForgingState currentState =
-        ForgingState.Unheated;
+    public ForgingState currentState = ForgingState.Unheated;
 
     public event Action<ForgingState> OnStateChanged;
 
     private MetalWorkpiece metal;
     private bool hasBeenHeated;
 
-    public float Progress
-    {
-        get
-        {
-            if (metal == null || metal.stages == null ||
-                metal.stages.Length < 2)
-                return 0f;
-
-            float totalHits =
-                (metal.stages.Length - 1) *
-                metal.hitsPerStage;
-
-            if (totalHits <= 0f)
-                return 0f;
-
-            float completedHits =
-                metal.currentStage * metal.hitsPerStage +
-                metal.currentHits;
-
-            return Mathf.Clamp01(completedHits / totalHits);
-        }
-    }
+    public float Progress => metal == null ? 0f : metal.ForgingProgress;
 
     private void Awake()
     {
@@ -62,9 +38,7 @@ public class BlacksmithStateMachine : MonoBehaviour
         if (currentState == ForgingState.Assembled)
             return;
 
-        if (handleSocket != null &&
-            handleSocket.hasSelection &&
-            metal.IsFinished)
+        if (handleSocket != null && handleSocket.hasSelection && metal.IsFinished)
         {
             ChangeState(ForgingState.Assembled);
             return;
@@ -79,39 +53,22 @@ public class BlacksmithStateMachine : MonoBehaviour
         if (metal.IsHot)
         {
             hasBeenHeated = true;
-
-            if (Progress > 0f)
-                ChangeState(ForgingState.Forging);
-            else
-                ChangeState(ForgingState.Forgeable);
-
+            ChangeState(Progress > 0f ? ForgingState.Forging : ForgingState.Forgeable);
             return;
         }
 
-        if (metal.temperature >
-            metal.ambientTemperature + 50f)
-        {
+        if (metal.temperature > metal.ambientTemperature + 50f || hasBeenHeated)
             ChangeState(ForgingState.Heating);
-        }
-        else if (!hasBeenHeated)
-        {
-            ChangeState(ForgingState.Unheated);
-        }
         else
-        {
-            ChangeState(ForgingState.Heating);
-        }
+            ChangeState(ForgingState.Unheated);
     }
 
     private void ChangeState(ForgingState newState)
     {
-        if (currentState == newState)
-            return;
+        if (currentState == newState) return;
 
         currentState = newState;
-
         Debug.Log("Forging state: " + newState);
-
         OnStateChanged?.Invoke(newState);
     }
 }

@@ -1,13 +1,12 @@
-
 using UnityEngine;
 
 public class MetalWorkpiece : MonoBehaviour
 {
     [Header("Forging Stages")]
     public GameObject[] stages;
-    public int hitsPerStage = 5;
+    [Min(1)] public int pointsPerStage = 100;
+    [Min(0)] public int forgingPoints = 0;
     public int currentStage = 0;
-    public int currentHits = 0;
 
     [Header("Temperature")]
     public float temperature = 20f;
@@ -28,17 +27,24 @@ public class MetalWorkpiece : MonoBehaviour
     private Renderer[][] stageRenderers;
     private MaterialPropertyBlock propertyBlock;
 
+    public int TotalRequiredPoints =>
+        Mathf.Max(1, pointsPerStage) * Mathf.Max(0, stages == null ? 0 : stages.Length - 1);
+
+    public float ForgingProgress => TotalRequiredPoints > 0
+        ? Mathf.Clamp01((float)forgingPoints / TotalRequiredPoints)
+        : 0f;
+
     public bool IsHot => temperature >= minimumForgingTemperature;
-    public bool IsFinished => stages != null &&
-                          stages.Length > 0 &&
-                          currentStage >= stages.Length - 1;
+    public bool IsFinished => stages != null && stages.Length > 1 &&
+                              currentStage >= stages.Length - 1;
 
     private void Awake()
     {
         propertyBlock = new MaterialPropertyBlock();
-        stageRenderers = new Renderer[stages.Length][];
+        int stageCount = stages == null ? 0 : stages.Length;
+        stageRenderers = new Renderer[stageCount][];
 
-        for (int i = 0; i < stages.Length; i++)
+        for (int i = 0; i < stageCount; i++)
         {
             stageRenderers[i] = stages[i] != null
                 ? stages[i].GetComponentsInChildren<Renderer>(true)
@@ -53,46 +59,48 @@ public class MetalWorkpiece : MonoBehaviour
         if (heatSources == 0)
         {
             temperature = Mathf.MoveTowards(
-                temperature,
-                ambientTemperature,
-                coolingRate * Time.deltaTime);
+                temperature, ambientTemperature, coolingRate * Time.deltaTime);
         }
 
         UpdateAppearance();
     }
 
-    public void RegisterHit()
+    // Returns true when the strike actually contributed forging points.
+    public bool RegisterImpact(int points)
     {
-        if (IsFinished) return;
+        if (IsFinished || TotalRequiredPoints == 0)
+            return false;
 
         if (!IsHot)
         {
             quality = Mathf.Max(0f, quality - coldHitPenalty);
-            Debug.Log("Metal too cold! Reheat it.");
-            return;
+            Debug.Log("Metal too cold! Reheat before forging.");
+            return false;
         }
 
-        currentHits++;
+        forgingPoints = Mathf.Min(TotalRequiredPoints,
+                                 forgingPoints + Mathf.Max(1, points));
 
-        Debug.Log("Forging: " + currentHits + "/" + hitsPerStage);
+        int newStage = Mathf.Clamp(
+            forgingPoints / Mathf.Max(1, pointsPerStage), 0, stages.Length - 1);
 
-        if (currentHits >= hitsPerStage)
+        if (newStage != currentStage)
         {
-            if (currentStage < stages.Length - 1)
-            {
-                currentStage++;
-                currentHits = 0;
-                UpdateStage();
-            }
-            else
-            {
-                Debug.Log("Forging complete! Quality: " + quality);
-            }
+            currentStage = newStage;
+            UpdateStage();
         }
+
+        Debug.Log($"Impact progress: {forgingPoints}/{TotalRequiredPoints} points");
+        if (IsFinished)
+            Debug.Log($"Blade finished! Forging quality: {quality:F0}/100");
+
+        return true;
     }
 
     private void UpdateStage()
     {
+        if (stages == null) return;
+
         for (int i = 0; i < stages.Length; i++)
         {
             if (stages[i] != null)
@@ -104,9 +112,9 @@ public class MetalWorkpiece : MonoBehaviour
 
     private void UpdateAppearance()
     {
-        float heat = Mathf.InverseLerp(
-            400f, maxTemperature, temperature);
+        if (stageRenderers == null || propertyBlock == null) return;
 
+        float heat = Mathf.InverseLerp(400f, maxTemperature, temperature);
         Color colour = Color.Lerp(coldColor, hotColor, heat);
 
         foreach (Renderer[] renderers in stageRenderers)
@@ -123,29 +131,18 @@ public class MetalWorkpiece : MonoBehaviour
         }
     }
 
-    public void BeginHeating()
-    {
-        heatSources++;
-    }
-
-    public void StopHeating()
-    {
-        heatSources = Mathf.Max(0, heatSources - 1);
-    }
+    public void BeginHeating() => heatSources++;
+    public void StopHeating() => heatSources = Mathf.Max(0, heatSources - 1);
 
     public void ApplyHeat(float degreesPerSecond)
     {
-        temperature = Mathf.MoveTowards(
-            temperature,
-            maxTemperature,
-            degreesPerSecond * Time.deltaTime);
+        temperature = Mathf.MoveTowards(temperature, maxTemperature,
+                                        degreesPerSecond * Time.deltaTime);
     }
 
     public void CoolRapidly(float degreesPerSecond)
     {
-        temperature = Mathf.MoveTowards(
-            temperature,
-            ambientTemperature,
-            degreesPerSecond * Time.deltaTime);
+        temperature = Mathf.MoveTowards(temperature, ambientTemperature,
+                                        degreesPerSecond * Time.deltaTime);
     }
 }
