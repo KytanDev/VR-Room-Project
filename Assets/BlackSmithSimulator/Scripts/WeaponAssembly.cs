@@ -71,9 +71,8 @@ public class WeaponAssembly : MonoBehaviour
 
         Debug.Log("Weapon assembly complete!");
 
-        WeaponScoring scoring = GetComponent<WeaponScoring>();
-
-        if (scoring != null)
-            scoring.CalculateScore();
+        // Legacy manual assembly is not used in the current scene.
+        // Scoring is intentionally handled ONLY by DoneBin.
+        Debug.Log("Deliver the assembled sword to the DoneBin for scoring.");
     }
 }

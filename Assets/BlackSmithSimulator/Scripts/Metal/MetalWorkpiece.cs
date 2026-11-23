@@ -18,6 +18,9 @@ public class MetalWorkpiece : MonoBehaviour
     [Header("Quality")]
     [Range(0, 100)] public float quality = 100f;
     public float coldHitPenalty = 5f;
+    [Header("Craftsmanship penalties")]
+    [Min(0f)] public float weakStrikePenalty = 0.6f;
+    [Min(0f)] public float poorTemperaturePenalty = 0.35f;
 
     [Header("Colours")]
     public Color coldColor = Color.gray;
@@ -77,6 +80,13 @@ public class MetalWorkpiece : MonoBehaviour
             Debug.Log("Metal too cold! Reheat before forging.");
             return false;
         }
+
+        // Good strikes at sensible temperatures preserve quality.
+        // Weak strikes and overheating/underheating lower the final grade.
+        if (points < 4)
+            quality = Mathf.Max(0f, quality - (4 - points) * weakStrikePenalty);
+        if (temperature < 800f || temperature > 1050f)
+            quality = Mathf.Max(0f, quality - poorTemperaturePenalty);
 
         forgingPoints = Mathf.Min(TotalRequiredPoints,
                                  forgingPoints + Mathf.Max(1, points));

@@ -3,8 +3,8 @@ using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 
-// A fixed VR lever. Unlike XRGrabInteractable, XRSimpleInteractable
-// never moves the whole device. Only the visual lever pivot rotates.
+// Fixed vertical pump. Grab its GripZone, push down, then raise your hand to reset.
+// A stroke only adds airflow once, when the pump reaches the bottom.
 [RequireComponent(typeof(XRSimpleInteractable))]
 public class ForgeBellowsLever : MonoBehaviour
 {
@@ -12,30 +12,33 @@ public class ForgeBellowsLever : MonoBehaviour
     [SerializeField] private ForgeHeating forge;
     [SerializeField] private Transform leverPivot;
 
-    [Header("Lever Movement")]
+    [Header("Pump Travel")]
     [SerializeField, Min(0.05f)] private float downwardHandTravel = 0.22f;
-    [SerializeField, Range(5f, 90f)] private float maxRotation = 55f;
-    [SerializeField, Range(0.1f, 1f)] private float airflowThreshold = 0.45f;
+    [SerializeField, Min(0.01f)] private float visualTravel = 0.18f;
+    [SerializeField, Range(0.5f, 1f)] private float strokeThreshold = 0.85f;
+    [SerializeField, Range(0f, 0.5f)] private float resetThreshold = 0.2f;
     [SerializeField, Min(0.1f)] private float movementSpeed = 12f;
     [SerializeField, Min(0.1f)] private float returnSpeed = 4f;
 
-    [Header("One Pulse Per Full Downstroke")]
-    [SerializeField, Range(0f, 1f)] private float pulseAt = 0.85f;
+    [Header("Optional feedback")]
+    [SerializeField] private AudioSource pumpAudioSource;
+    [SerializeField] private AudioClip[] pumpClips;
+    [SerializeField] private ParticleSystem airPuffPrefab;
+    [SerializeField] private Transform puffOrigin;
     [SerializeField, Range(0f, 1f)] private float hapticStrength = 0.35f;
     [SerializeField, Min(0f)] private float hapticDuration = 0.09f;
 
     private XRSimpleInteractable interactable;
     private IXRSelectInteractor selectingHand;
     private Vector3 handStartPosition;
-    private Quaternion initialPivotRotation;
+    private Vector3 initialLocalPosition;
     private float push01;
-    private bool fullStrokePulsed;
+    private bool strokeCounted;
 
     private void Awake()
     {
         interactable = GetComponent<XRSimpleInteractable>();
-        if (leverPivot != null)
-            initialPivotRotation = leverPivot.localRotation;
+        if (leverPivot != null) initialLocalPosition = leverPivot.localPosition;
     }
 
     private void OnEnable()
@@ -49,58 +52,64 @@ public class ForgeBellowsLever : MonoBehaviour
         interactable.selectEntered.RemoveListener(OnGrab);
         interactable.selectExited.RemoveListener(OnRelease);
         selectingHand = null;
-        if (forge != null)
-            forge.SetBellowsActive(false);
     }
 
     private void OnGrab(SelectEnterEventArgs args)
     {
         selectingHand = args.interactorObject;
-        handStartPosition = selectingHand.transform.position;
-        fullStrokePulsed = false;
+        // Avoid a jump when grabbed partway down.
+        handStartPosition = selectingHand.transform.position + transform.up * (push01 * downwardHandTravel);
     }
 
     private void OnRelease(SelectExitEventArgs args)
     {
         selectingHand = null;
-        fullStrokePulsed = false;
-        if (forge != null)
-            forge.SetBellowsActive(false);
     }
 
     private void Update()
     {
-        float desiredPush = 0f;
+        float desired = 0f;
         if (selectingHand != null)
         {
-            // Project controller displacement onto the station's up axis.
-            // Moving your hand DOWN pushes the lever down.
-            float downDistance = Vector3.Dot(
-                handStartPosition - selectingHand.transform.position,
-                transform.up);
-            desiredPush = Mathf.Clamp01(downDistance / downwardHandTravel);
+            float down = Vector3.Dot(handStartPosition - selectingHand.transform.position, transform.up);
+            desired = Mathf.Clamp01(down / downwardHandTravel);
         }
 
         float rate = selectingHand != null ? movementSpeed : returnSpeed;
-        push01 = Mathf.MoveTowards(push01, desiredPush, rate * Time.deltaTime);
+        push01 = Mathf.MoveTowards(push01, desired, rate * Time.deltaTime);
 
         if (leverPivot != null)
-            leverPivot.localRotation = initialPivotRotation *
-                Quaternion.AngleAxis(push01 * maxRotation, Vector3.right);
-
-        bool pumping = selectingHand != null && push01 >= airflowThreshold;
-        if (forge != null && forge.bellowsActive != pumping)
-            forge.SetBellowsActive(pumping);
-
-        if (selectingHand != null && push01 >= pulseAt && !fullStrokePulsed)
         {
-            fullStrokePulsed = true;
-            if (selectingHand is XRBaseInputInteractor controller)
-                controller.SendHapticImpulse(hapticStrength, hapticDuration);
+            // NO ROTATION: the pump slides down in its parent's local Y axis.
+            leverPivot.localPosition = initialLocalPosition + Vector3.down * (push01 * visualTravel);
         }
-        else if (push01 < 0.2f)
+
+        if (push01 <= resetThreshold) strokeCounted = false;
+        if (selectingHand != null && !strokeCounted && push01 >= strokeThreshold)
         {
-            fullStrokePulsed = false;
+            strokeCounted = true;
+            if (forge != null) forge.PumpBellows();
+            PlayFeedback();
         }
+    }
+
+    private void PlayFeedback()
+    {
+        if (pumpAudioSource != null && pumpClips != null && pumpClips.Length > 0)
+        {
+            AudioClip clip = pumpClips[Random.Range(0, pumpClips.Length)];
+            if (clip != null) pumpAudioSource.PlayOneShot(clip);
+        }
+
+        if (airPuffPrefab != null)
+        {
+            Transform origin = puffOrigin != null ? puffOrigin : transform;
+            ParticleSystem puff = Instantiate(airPuffPrefab, origin.position, origin.rotation);
+            puff.Play();
+            Destroy(puff.gameObject, 3f);
+        }
+
+        if (selectingHand is XRBaseInputInteractor controller)
+            controller.SendHapticImpulse(hapticStrength, hapticDuration);
     }
 }

@@ -35,9 +35,6 @@ public class BlacksmithStateMachine : MonoBehaviour
 
     private void Update()
     {
-        if (currentState == ForgingState.Assembled)
-            return;
-
         if (handleSocket != null && handleSocket.hasSelection && metal.IsFinished)
         {
             ChangeState(ForgingState.Assembled);
