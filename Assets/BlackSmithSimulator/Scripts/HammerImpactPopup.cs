@@ -5,7 +5,7 @@ using UnityEngine;
 public class HammerImpactPopup : MonoBehaviour
 {
     [Header("Animation")]
-    [SerializeField] private float lifetime = 3.5f;
+    [SerializeField] private float lifetime = 1.5f;
     [SerializeField] private float riseSpeed = 0.22f;
 
     private TextMeshPro label;
@@ -69,13 +69,13 @@ public class HammerImpactPopup : MonoBehaviour
         }
 
         GameObject popup = new GameObject("Hammer Impact Feedback", typeof(RectTransform));
-        popup.transform.position = contactPosition + Vector3.up * 0.32f +
+        popup.transform.position = contactPosition + Vector3.up * 0.12f +
                                   Vector3.right * Random.Range(-0.08f, 0.08f);
         popup.transform.localScale = Vector3.one * 0.055f;
         popup.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
         TextMeshPro text = popup.AddComponent<TextMeshPro>();
         text.text = message + (tooCold ? "" : $"\n+{points} FORGING POINTS");
-        text.fontSize = 10.5f;
+        text.fontSize = 3.5f;
         text.fontStyle = FontStyles.Bold;
         text.alignment = TextAlignmentOptions.Center;
         text.enableWordWrapping = true;
