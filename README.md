@@ -56,8 +56,7 @@ Rather than counting every collision as a successful hammer strike, I implemente
 The hammer's velocity is calculated during FixedUpdate() by measuring the displacement of the hammer head between physics updates.
 
 ```csharp
-measuredHeadVelocity =
-    (headPosition - previousHeadPosition) / Time.fixedDeltaTime;
+measuredHeadVelocity = (headPosition - previousHeadPosition) / Time.fixedDeltaTime;
 ```
 
 This provides an alternative to Unity's collision-relative velocity, which is not always representative of the player's physical controller movement.
@@ -65,8 +64,7 @@ This provides an alternative to Unity's collision-relative velocity, which is no
 I also used the dot product between the normalised impact velocity and the collision surface normal to determine the alignment of the strike.
 
 ```csharp
-float alignment = Mathf.Abs(
-    Vector3.Dot(relative / speed, contact.normal));
+float alignment = Mathf.Abs(Vector3.Dot(relative / speed, contact.normal));
 ```
 
 This allows the system to distinguish between direct impacts and weaker, glancing strikes.
